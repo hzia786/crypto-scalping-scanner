@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Crypto Scalping Scanner">
+  <defs>
+    <linearGradient id="g" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#12263f"/>
+    </linearGradient>
+    <linearGradient id="c" x1="0%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="48" fill="url(#g)"/>
+  <g fill="none" stroke="#1e3a5f" stroke-width="2" opacity="0.5">
+    <path d="M32 64h192M32 128h192M32 192h192"/>
+    <path d="M64 32v192M128 32v192M192 32v192"/>
+  </g>
+  <!-- Candles -->
+  <g stroke-linecap="round">
+    <line x1="56" y1="150" x2="56" y2="190" stroke="#64748b" stroke-width="3"/>
+    <rect x="48" y="160" width="16" height="22" rx="2" fill="#ef4444"/>
+    <line x1="96" y1="120" x2="96" y2="180" stroke="#64748b" stroke-width="3"/>
+    <rect x="88" y="130" width="16" height="40" rx="2" fill="#10b981"/>
+    <line x1="136" y1="100" x2="136" y2="165" stroke="#64748b" stroke-width="3"/>
+    <rect x="128" y="112" width="16" height="42" rx="2" fill="#10b981"/>
+    <line x1="176" y1="70" x2="176" y2="140" stroke="#22d3ee" stroke-width="3"/>
+    <rect x="168" y="78" width="16" height="52" rx="2" fill="url(#c)"/>
+    <line x1="216" y1="48" x2="216" y2="110" stroke="#22d3ee" stroke-width="3"/>
+    <rect x="208" y="55" width="16" height="45" rx="2" fill="#22d3ee"/>
+  </g>
+  <!-- Momentum arrow -->
+  <path d="M40 200 C90 190 120 150 160 110 L190 80" fill="none" stroke="#22d3ee" stroke-width="4" stroke-linecap="round" opacity="0.85"/>
+  <path d="M180 70 L200 55 L195 85 Z" fill="#22d3ee"/>
+</svg>

@@ -1,0 +1,16 @@
+{
+  "name": "crypto-scalping-web",
+  "version": "12.5.0",
+  "private": true,
+  "description": "Crypto Scalping Scanner — Cloudflare Worker + static frontend (Orbitzo)",
+  "author": "Hassan Zia <https://seoxoom.com>",
+  "license": "GPL-2.0-or-later",
+  "scripts": {
+    "dev:worker": "wrangler dev",
+    "deploy:worker": "wrangler deploy",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^3.99.0"
+  }
+}

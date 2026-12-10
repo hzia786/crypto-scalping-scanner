@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Crypto Scalping Scanner — Orbitzo</title>
+  <meta name="description" content="Real-time crypto scalping scanner: liquidity, RVOL, volatility, open interest, BTC relative strength." />
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="assets/icon.svg" alt="" width="36" height="36" />
+      <div>
+        <strong>Crypto Scalping Scanner</strong>
+        <span class="muted">Orbitzo · Edge scan · No PHP timeouts</span>
+      </div>
+    </div>
+    <nav>
+      <a href="#scanner">Scanner</a>
+      <a href="#settings">Settings</a>
+      <a href="#about">About</a>
+      <a href="https://orbitzo.com" target="_blank" rel="noopener">orbitzo.com</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <h1>Market scan for high-conviction scalps</h1>
+      <p>Liquidity → RVOL → Volatility → Open Interest → Direction → BTC relative strength. Decision support only — no auto trading.</p>
+      <div class="actions">
+        <button id="btn-scan" class="btn primary">Run Scan Now</button>
+        <span id="scan-status" class="status">Ready</span>
+      </div>
+      <div class="stats" id="stats-row">
+        <div class="stat"><span class="label">Discovered</span><span id="st-discovered">—</span></div>
+        <div class="stat"><span class="label">Liquid</span><span id="st-liquid">—</span></div>
+        <div class="stat"><span class="label">Analyzed</span><span id="st-analyzed">—</span></div>
+        <div class="stat"><span class="label">Qualified</span><span id="st-qualified">—</span></div>
+        <div class="stat"><span class="label">Duration</span><span id="st-duration">—</span></div>
+      </div>
+    </section>
+
+    <section id="scanner" class="panel">
+      <div class="panel-head">
+        <h2>Shortlist / Watchlist</h2>
+        <span id="mode-badge" class="badge">—</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Symbol</th>
+              <th>Dir</th>
+              <th>Score</th>
+              <th>RVOL</th>
+              <th>Vol</th>
+              <th>OI%</th>
+              <th>BTC RS</th>
+              <th>24h Vol</th>
+              <th>Price</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="results-body">
+            <tr><td colspan="11" class="empty">Run a scan to see opportunities.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="settings" class="panel">
+      <h2>Scan settings</h2>
+      <p class="muted">Stored in your browser. Applied on the next scan.</p>
+      <div class="grid-form">
+        <label>API base URL
+          <input id="cfg-api" type="url" placeholder="https://your-worker.workers.dev" />
+        </label>
+        <label>Max coins
+          <input id="cfg-max" type="number" min="5" max="40" value="20" />
+        </label>
+        <label>Min 24h quote volume (USDT)
+          <input id="cfg-vol" type="number" min="0" step="1000000" value="10000000" />
+        </label>
+        <label>Min RVOL
+          <input id="cfg-rvol" type="number" min="0" step="0.1" value="1.5" />
+        </label>
+        <label>Min volatility ratio
+          <input id="cfg-vr" type="number" min="0" step="0.1" value="1.2" />
+        </label>
+        <label>Min OI change %
+          <input id="cfg-oi" type="number" min="0" step="0.5" value="2" />
+        </label>
+        <label>Shortlist size
+          <input id="cfg-short" type="number" min="3" max="10" value="5" />
+        </label>
+        <label class="check">
+          <input id="cfg-dir" type="checkbox" />
+          Require clear direction
+        </label>
+      </div>
+      <button id="btn-save" class="btn">Save settings</button>
+    </section>
+
+    <section id="coin" class="panel">
+      <h2>Coin analysis</h2>
+      <div class="actions">
+        <input id="coin-symbol" placeholder="SOLUSDT" />
+        <button id="btn-coin" class="btn">Analyze</button>
+      </div>
+      <pre id="coin-out" class="code-block">Select a pair from the table or enter a symbol.</pre>
+    </section>
+
+    <section id="about" class="panel">
+      <h2>About</h2>
+      <p><strong>Author:</strong> Hassan Zia · <a href="https://seoxoom.com" target="_blank" rel="noopener">seoxoom.com</a></p>
+      <p><strong>Product:</strong> <a href="https://orbitzo.com" target="_blank" rel="noopener">orbitzo.com</a></p>
+      <p>Runs on Cloudflare Workers (edge), not WordPress/PHP — so host execution limits and Cloudflare 504s on long PHP requests are avoided.</p>
+      <p class="muted">Version 12.5 web · GPL-2.0-or-later · Decision support only</p>
+    </section>
+  </main>
+
+  <footer>
+    <span>© Orbitzo · Hassan Zia</span>
+    <a href="https://github.com" target="_blank" rel="noopener">Deploy guide in README</a>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
