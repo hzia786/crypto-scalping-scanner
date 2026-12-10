@@ -105,23 +105,42 @@ async function runScan(settings, env) {
   const started = Date.now();
   const errors = [];
 
-  // 1) All USDT-M tickers
-  const tickers = await fetchJson(`${BINANCE_FAPI}/fapi/v1/ticker/24hr`);
-  if (!Array.isArray(tickers)) {
-    return { status: 'error', message: 'Failed to load Binance tickers', durationMs: Date.now() - started };
+  // 1) USDT perpetual tickers — Binance first, Bybit fallback (Binance often 403s cloud IPs)
+  let usdt = [];
+  let dataSource = 'binance';
+  try {
+    const tickers = await fetchJson(`${BINANCE_FAPI}/fapi/v1/ticker/24hr`);
+    if (!Array.isArray(tickers)) throw new Error('Binance tickers not an array');
+    usdt = tickers
+      .filter((t) => typeof t.symbol === 'string' && t.symbol.endsWith('USDT'))
+      .map((t) => ({
+        symbol: t.symbol,
+        price: num(t.lastPrice),
+        change24h: num(t.priceChangePercent),
+        quoteVolume: num(t.quoteVolume),
+        high: num(t.highPrice),
+        low: num(t.lowPrice),
+        open: num(t.openPrice),
+      }));
+  } catch (e) {
+    errors.push('Binance tickers: ' + e.message);
+    dataSource = 'bybit';
+    try {
+      usdt = await fetchBybitLinearTickers();
+    } catch (e2) {
+      errors.push('Bybit tickers: ' + e2.message);
+      return {
+        status: 'error',
+        message:
+          'Market data blocked (Binance HTTP 403 is common from Cloudflare IPs). Bybit fallback also failed: ' +
+          e2.message,
+        errors,
+        durationMs: Date.now() - started,
+      };
+    }
   }
 
-  let usdt = tickers
-    .filter((t) => typeof t.symbol === 'string' && t.symbol.endsWith('USDT'))
-    .map((t) => ({
-      symbol: t.symbol,
-      price: num(t.lastPrice),
-      change24h: num(t.priceChangePercent),
-      quoteVolume: num(t.quoteVolume),
-      high: num(t.highPrice),
-      low: num(t.lowPrice),
-      open: num(t.openPrice),
-    }))
+  usdt = usdt
     .filter((t) => t.quoteVolume >= settings.minQuoteVolume)
     .sort((a, b) => b.quoteVolume - a.quoteVolume);
 
@@ -168,7 +187,7 @@ async function runScan(settings, env) {
 
   return {
     status: 'success',
-    exchange: 'binance',
+    exchange: dataSource,
     marketType: 'futures',
     watchlistMode,
     totalDiscovered: discovered,
@@ -429,28 +448,50 @@ function scoreMetrics(m, settings) {
 
 /* ---------- Binance helpers ---------- */
 
-async function fetchJson(url) {
-  const res = await fetch(url, {
-    headers: { Accept: 'application/json', 'User-Agent': 'CryptoScalpingScanner/12.5' },
-  });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} for ${url}`);
+async function fetchJson(url, retries = 2) {
+  let lastErr;
+  for (let i = 0; i <= retries; i++) {
+    try {
+      const res = await fetch(url, {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'Mozilla/5.0 (compatible; CryptoScalpingScanner/13.1; +https://orbitzo.com)',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        cf: { cacheTtl: 0, cacheEverything: false },
+      });
+      if (!res.ok) {
+        lastErr = new Error(`HTTP ${res.status} for ${url}`);
+        if (res.status === 403 || res.status === 418 || res.status === 429) {
+          // IP / rate blocks — do not retry same host forever
+          throw lastErr;
+        }
+        continue;
+      }
+      return await res.json();
+    } catch (e) {
+      lastErr = e;
+    }
   }
-  return res.json();
+  throw lastErr || new Error('fetch failed');
 }
 
 async function fetchKlines(symbol, interval, limit) {
-  const url = `${BINANCE_FAPI}/fapi/v1/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`;
-  const raw = await fetchJson(url);
-  return raw.map((k) => ({
-    openTime: k[0],
-    open: num(k[1]),
-    high: num(k[2]),
-    low: num(k[3]),
-    close: num(k[4]),
-    volume: num(k[5]),
-    closeTime: k[6],
-  }));
+  try {
+    const url = `${BINANCE_FAPI}/fapi/v1/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`;
+    const raw = await fetchJson(url);
+    return raw.map((k) => ({
+      openTime: k[0],
+      open: num(k[1]),
+      high: num(k[2]),
+      low: num(k[3]),
+      close: num(k[4]),
+      volume: num(k[5]),
+      closeTime: k[6],
+    }));
+  } catch (e) {
+    return fetchBybitKlines(symbol, interval, limit);
+  }
 }
 
 async function loadPrevOi(env, symbol) {
