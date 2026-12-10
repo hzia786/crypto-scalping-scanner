@@ -6,7 +6,7 @@ compatibility_date = "2024-11-01"
 [[kv_namespaces]]
 binding = "OI_HISTORY"
 id = "505bc1f984f34d618f0d6acd646871f4"
-preview_id = "REPLACE_WITH_YOUR_KV_PREVIEW_ID"
+preview_id = "5de188585582444e8bb2729dc68b7be9"
 
 [vars]
 DEFAULT_EXCHANGE = "binance"
