@@ -73,7 +73,8 @@ preview_id = "yyyyyyyy"
 npm run deploy:worker
 ```
 
-Note the URL, e.g. `https://crypto-scalping-scanner.<account>.workers.dev`
+Note the URL, e.g. `https://crypto-scalping-scanner.<account>.workers.dev`  
+Example: `https://crypto-scalping-scanner.booking-swaylimo.workers.dev`
 
 ## 3) Deploy the frontend
 
@@ -103,6 +104,16 @@ Open the live site → **Settings**:
 - **Run Scan Now**
 
 ---
+
+## Quick links (after deploy)
+
+| Link | Purpose |
+|------|---------|
+| `https://YOUR_WORKER.workers.dev/api/health` | Health check |
+| `https://YOUR_WORKER.workers.dev/api/scan` | Full scan JSON |
+| `https://YOUR_WORKER.workers.dev/api/coin?symbol=SOLUSDT` | Single coin |
+| https://orbitzo.com | Product site |
+| https://seoxoom.com | Author |
 
 ## API
 
@@ -168,3 +179,29 @@ npx serve frontend
 GPL-2.0-or-later  
 
 © Hassan Zia · Orbitzo
+
+## Binance HTTP 403 from Cloudflare
+
+Binance often blocks **Cloudflare Worker egress IPs**. API keys do **not** fix public `fapi` market-data bans.
+
+This Worker defaults to:
+
+1. **Bybit** linear  
+2. **OKX** SWAP  
+3. **Binance** (last)
+
+### Check sources
+
+`GET /api/sources`
+
+### Force exchange
+
+`GET /api/scan?exchange=bybit`  
+`GET /api/scan?exchange=okx`
+
+### Optional Binance proxy (VPS, not Cloudflare)
+
+```toml
+[vars]
+BINANCE_DATA_API_BASE = "https://your-vps.example.com"
+```

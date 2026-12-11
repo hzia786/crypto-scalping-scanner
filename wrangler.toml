@@ -5,8 +5,8 @@ compatibility_date = "2024-11-01"
 # Cloudflare KV for Open Interest history (create via: wrangler kv namespace create OI_HISTORY)
 [[kv_namespaces]]
 binding = "OI_HISTORY"
-id = "505bc1f984f34d618f0d6acd646871f4"
-preview_id = "5de188585582444e8bb2729dc68b7be9"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+preview_id = "REPLACE_WITH_YOUR_KV_PREVIEW_ID"
 
 [vars]
 DEFAULT_EXCHANGE = "binance"
@@ -16,6 +16,7 @@ MIN_RVOL = "1.5"
 MIN_VOLATILITY_RATIO = "1.2"
 MIN_OI_CHANGE_PCT = "2"
 REQUIRE_CLEAR_DIRECTION = "false"
+PREFERRED_EXCHANGE = "auto"
 
 # Optional: serve frontend from Worker in production, or use Pages separately
 # [assets]
