@@ -20,7 +20,8 @@ MIN_RVOL = "1.5"
 MIN_VOLATILITY_RATIO = "1.2"
 MIN_OI_CHANGE_PCT = "2"
 REQUIRE_CLEAR_DIRECTION = "false"
-PREFERRED_EXCHANGE = "auto"
+PREFERRED_EXCHANGE = "bybit"
+BINANCE_DATA_API_BASE = "https://orbitzo.com/wp-json/css/v1/binance"
 
 # Cron every 30 minutes. Requires the scheduled() export in worker/src/index.js.
 [triggers]

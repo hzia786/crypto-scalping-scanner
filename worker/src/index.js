@@ -9,6 +9,15 @@ const BINANCE_DATA = 'https://data-api.binance.vision';
 const BYBIT_API = 'https://api.bybit.com';
 const OKX_API = 'https://www.okx.com';
 
+let binanceProxyBase = '';
+
+function binanceBase(env) {
+  const raw = (env && env.BINANCE_DATA_API_BASE) || binanceProxyBase || '';
+  const base = String(raw).trim().replace(/\/$/, '');
+  if (!base || base.includes('your-proxy') || base.includes('example.com')) return '';
+  return base;
+}
+
 const DEFAULTS = {
   maxCoins: 25,
   minQuoteVolume: 10000000,
@@ -26,6 +35,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const cors = corsHeaders(request);
+    binanceProxyBase = binanceBase(env);
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: cors });
@@ -80,6 +90,7 @@ export default {
    * Without this export, Cloudflare logs: "Handler does not export a scheduled() function".
    */
   async scheduled(event, env, ctx) {
+    binanceProxyBase = binanceBase(env);
     const settings = {
       maxCoins: Math.min(40, Math.max(5, Number(env.MAX_COINS) || DEFAULTS.maxCoins)),
       minQuoteVolume: Number(env.MIN_QUOTE_VOLUME) || DEFAULTS.minQuoteVolume,
@@ -180,6 +191,8 @@ async function probeSources(env) {
     ['binance_spot', 'https://api.binance.com/api/v3/ping'],
     ['binance_data_api', BINANCE_DATA + '/api/v3/ping'],
   ];
+  const proxy = binanceBase(env);
+  if (proxy) tests.push(['binance_via_orbitzo', proxy + '/fapi/v1/ping']);
   for (const [name, u] of tests) {
     const t0 = Date.now();
     try {
@@ -189,8 +202,9 @@ async function probeSources(env) {
       results[name] = { ok: false, ms: Date.now() - t0, error: e.message };
     }
   }
-  results.hasBinanceProxy = !!(env.BINANCE_DATA_API_BASE);
-  results.binanceNote = 'Cloudflare egress IPs are commonly blocked by fapi.binance.com (HTTP 403). Default path is Bybit → OKX. Set BINANCE_DATA_API_BASE to a proxy if you need Binance futures from this Worker.';
+  results.hasBinanceProxy = !!binanceBase(env);
+  results.binanceProxy = binanceBase(env) || null;
+  results.binanceNote = 'Direct Binance from Cloudflare is 403. Proxy is https://orbitzo.com/wp-json/css/v1/binance (WordPress fetches from the host IP). Default scans stay on Bybit/OKX.';
   return { status: 'ok', results, ts: Date.now() };
 }
 
@@ -233,60 +247,35 @@ async function fetchOkxSwapTickers() {
 }
 
 async function fetchBinanceFuturesTickers(env) {
-  const bases = [BINANCE_FAPI];
-  if (env && env.BINANCE_DATA_API_BASE) {
-    bases.unshift(String(env.BINANCE_DATA_API_BASE).replace(/\/$/, ''));
+  const proxy = env && env.BINANCE_DATA_API_BASE ? String(env.BINANCE_DATA_API_BASE).trim().replace(/\/$/, '') : '';
+  if (!proxy || proxy.includes('your-proxy') || proxy.includes('example.com')) {
+    throw new Error('Binance direct is blocked from Cloudflare. Set a real BINANCE_DATA_API_BASE proxy, or use Bybit/OKX (default).');
   }
-  let lastErr = null;
-  for (const base of bases) {
-    try {
-      const tickers = await fetchJson(base + '/fapi/v1/ticker/24hr');
-      if (!Array.isArray(tickers)) throw new Error('Binance tickers not an array');
-      return tickers
-        .filter((t) => typeof t.symbol === 'string' && t.symbol.endsWith('USDT'))
-        .map((t) => ({
-          symbol: t.symbol,
-          price: num(t.lastPrice),
-          change24h: num(t.priceChangePercent),
-          quoteVolume: num(t.quoteVolume),
-          high: num(t.highPrice),
-          low: num(t.lowPrice),
-          open: num(t.openPrice),
-        }));
-    } catch (e) {
-      lastErr = e;
-    }
-  }
-  // Spot public data-api as last resort (no futures OI, but unblocks price/volume).
-  try {
-    const tickers = await fetchJson(BINANCE_DATA + '/api/v3/ticker/24hr');
-    if (Array.isArray(tickers)) {
-      return tickers
-        .filter((t) => typeof t.symbol === 'string' && t.symbol.endsWith('USDT'))
-        .map((t) => ({
-          symbol: t.symbol,
-          price: num(t.lastPrice),
-          change24h: num(t.priceChangePercent),
-          quoteVolume: num(t.quoteVolume),
-          high: num(t.highPrice),
-          low: num(t.lowPrice),
-          open: num(t.openPrice),
-        }));
-    }
-  } catch (e) {
-    lastErr = e;
-  }
-  throw lastErr || new Error('Binance unavailable from Cloudflare (HTTP 403 is common)');
+  const tickers = await fetchJson(proxy + '/fapi/v1/ticker/24hr');
+  if (!Array.isArray(tickers)) throw new Error('Binance proxy tickers not an array');
+  return tickers
+    .filter((t) => typeof t.symbol === 'string' && t.symbol.endsWith('USDT'))
+    .map((t) => ({
+      symbol: t.symbol,
+      price: num(t.lastPrice),
+      change24h: num(t.priceChangePercent),
+      quoteVolume: num(t.quoteVolume),
+      high: num(t.highPrice),
+      low: num(t.lowPrice),
+      open: num(t.openPrice),
+    }));
 }
 
 async function loadUsdtTickers(env, preferred) {
   const errors = [];
   const pref = preferred || 'auto';
+  // Binance is skipped unless the caller asks for it AND a proxy base is set.
+  // Direct fapi.binance.com from Cloudflare returns 403.
   const order =
-    pref === 'binance' ? ['binance', 'bybit', 'okx'] :
-    pref === 'okx' ? ['okx', 'bybit', 'binance'] :
-    pref === 'bybit' ? ['bybit', 'okx', 'binance'] :
-    ['bybit', 'okx', 'binance'];
+    pref === 'binance' ? ['binance'] :
+    pref === 'okx' ? ['okx', 'bybit'] :
+    pref === 'bybit' ? ['bybit', 'okx'] :
+    (binanceBase(env) ? ['bybit', 'okx', 'binance'] : ['bybit', 'okx']);
 
   for (const src of order) {
     try {
@@ -328,8 +317,9 @@ async function fetchOkxKlines(symbol, interval, limit) {
   }));
 }
 
-async function fetchBinanceKlines(symbol, interval, limit) {
-  const u = BINANCE_FAPI + '/fapi/v1/klines?symbol=' + encodeURIComponent(symbol) + '&interval=' + interval + '&limit=' + limit;
+async function fetchBinanceKlines(symbol, interval, limit, env) {
+  const base = binanceBase(env) || BINANCE_FAPI;
+  const u = base + '/fapi/v1/klines?symbol=' + encodeURIComponent(symbol) + '&interval=' + interval + '&limit=' + limit;
   const raw = await fetchJson(u);
   return raw.map((k) => ({
     openTime: k[0], open: num(k[1]), high: num(k[2]), low: num(k[3]), close: num(k[4]), volume: num(k[5]), closeTime: k[6],
@@ -364,7 +354,8 @@ async function fetchOpenInterest(symbol, sourceHint) {
     return 0;
   }
   if (sourceHint === 'binance') {
-    const oi = await fetchJson(BINANCE_FAPI + '/fapi/v1/openInterest?symbol=' + encodeURIComponent(symbol));
+    const base = binanceBase(null) || BINANCE_FAPI;
+    const oi = await fetchJson(base + '/fapi/v1/openInterest?symbol=' + encodeURIComponent(symbol));
     return num(oi.openInterest);
   }
   return 0;
@@ -397,7 +388,7 @@ async function runScan(settings, env) {
       message: e.message,
       errors: e.details || [e.message],
       durationMs: Date.now() - started,
-      hint: 'Default order is Bybit → OKX → Binance. Try /api/sources. Optional VPS proxy: BINANCE_DATA_API_BASE.',
+      hint: 'Default is Bybit then OKX. Binance is not called (Cloudflare IPs are blocked). Proxy only if you set exchange=binance and a real BINANCE_DATA_API_BASE.',
     };
   }
 
