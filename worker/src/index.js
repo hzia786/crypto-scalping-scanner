@@ -5,6 +5,7 @@
  */
 
 const BINANCE_FAPI = 'https://fapi.binance.com';
+const BINANCE_DATA = 'https://data-api.binance.vision';
 const BYBIT_API = 'https://api.bybit.com';
 const OKX_API = 'https://www.okx.com';
 
@@ -35,9 +36,9 @@ export default {
         return json({
           ok: true,
           service: 'crypto-scalping-scanner',
-          version: '13.2.0',
+          version: '13.5.1',
           ts: Date.now(),
-          notes: 'Prefers Bybit/OKX. Binance public API often 403 from Cloudflare IPs.',
+          notes: 'Bybit/OKX first. Bulk capped at 10 coins to stay under Worker subrequest limit. OI history via KV or Cache.',
         }, cors);
       }
 
@@ -72,6 +73,47 @@ export default {
     } catch (err) {
       return json({ status: 'error', message: err.message || String(err) }, cors, 200);
     }
+  },
+
+  /**
+   * Cron trigger handler. Required when a schedule is set in the dashboard or wrangler.toml.
+   * Without this export, Cloudflare logs: "Handler does not export a scheduled() function".
+   */
+  async scheduled(event, env, ctx) {
+    const settings = {
+      maxCoins: Math.min(40, Math.max(5, Number(env.MAX_COINS) || DEFAULTS.maxCoins)),
+      minQuoteVolume: Number(env.MIN_QUOTE_VOLUME) || DEFAULTS.minQuoteVolume,
+      minRvol: Number(env.MIN_RVOL) || DEFAULTS.minRvol,
+      minVolatilityRatio: Number(env.MIN_VOLATILITY_RATIO) || DEFAULTS.minVolatilityRatio,
+      minOiChangePct: Number(env.MIN_OI_CHANGE_PCT) || DEFAULTS.minOiChangePct,
+      requireClearDirection: String(env.REQUIRE_CLEAR_DIRECTION || 'false') === 'true',
+      minBtcRelative: DEFAULTS.minBtcRelative,
+      shortlistSize: DEFAULTS.shortlistSize,
+      primaryTf: DEFAULTS.primaryTf,
+      preferredExchange: String(env.PREFERRED_EXCHANGE || 'auto').toLowerCase(),
+    };
+    ctx.waitUntil((async () => {
+      try {
+        const result = await runScan(settings, env);
+        if (env.OI_HISTORY && result && result.shortlist) {
+          await env.OI_HISTORY.put('last_scheduled_scan', JSON.stringify({
+            ts: Date.now(),
+            cron: event.cron || '',
+            status: result.status,
+            shortlisted: result.shortlisted || 0,
+            source: result.dataSource || '',
+          }), { expirationTtl: 86400 });
+        }
+      } catch (e) {
+        // Scheduled runs must not throw unhandled — log via KV if present.
+        if (env.OI_HISTORY) {
+          await env.OI_HISTORY.put('last_scheduled_error', JSON.stringify({
+            ts: Date.now(),
+            message: e.message || String(e),
+          }), { expirationTtl: 86400 });
+        }
+      }
+    })());
   },
 };
 
@@ -136,6 +178,7 @@ async function probeSources(env) {
     ['okx', OKX_API + '/api/v5/public/time'],
     ['binance_fapi', BINANCE_FAPI + '/fapi/v1/ping'],
     ['binance_spot', 'https://api.binance.com/api/v3/ping'],
+    ['binance_data_api', BINANCE_DATA + '/api/v3/ping'],
   ];
   for (const [name, u] of tests) {
     const t0 = Date.now();
@@ -147,6 +190,7 @@ async function probeSources(env) {
     }
   }
   results.hasBinanceProxy = !!(env.BINANCE_DATA_API_BASE);
+  results.binanceNote = 'Cloudflare egress IPs are commonly blocked by fapi.binance.com (HTTP 403). Default path is Bybit → OKX. Set BINANCE_DATA_API_BASE to a proxy if you need Binance futures from this Worker.';
   return { status: 'ok', results, ts: Date.now() };
 }
 
@@ -164,6 +208,7 @@ async function fetchBybitLinearTickers() {
       high: num(t.highPrice24h),
       low: num(t.lowPrice24h),
       open: 0,
+      fundingRate: num(t.fundingRate),
     }));
 }
 
@@ -188,25 +233,34 @@ async function fetchOkxSwapTickers() {
 }
 
 async function fetchBinanceFuturesTickers(env) {
-  try {
-    const tickers = await fetchJson(BINANCE_FAPI + '/fapi/v1/ticker/24hr');
-    if (!Array.isArray(tickers)) throw new Error('Binance tickers not an array');
-    return tickers
-      .filter((t) => typeof t.symbol === 'string' && t.symbol.endsWith('USDT'))
-      .map((t) => ({
-        symbol: t.symbol,
-        price: num(t.lastPrice),
-        change24h: num(t.priceChangePercent),
-        quoteVolume: num(t.quoteVolume),
-        high: num(t.highPrice),
-        low: num(t.lowPrice),
-        open: num(t.openPrice),
-      }));
-  } catch (e) {
-    if (env && env.BINANCE_DATA_API_BASE) {
-      const base = String(env.BINANCE_DATA_API_BASE).replace(/\/$/, '');
+  const bases = [BINANCE_FAPI];
+  if (env && env.BINANCE_DATA_API_BASE) {
+    bases.unshift(String(env.BINANCE_DATA_API_BASE).replace(/\/$/, ''));
+  }
+  let lastErr = null;
+  for (const base of bases) {
+    try {
       const tickers = await fetchJson(base + '/fapi/v1/ticker/24hr');
-      if (!Array.isArray(tickers)) throw e;
+      if (!Array.isArray(tickers)) throw new Error('Binance tickers not an array');
+      return tickers
+        .filter((t) => typeof t.symbol === 'string' && t.symbol.endsWith('USDT'))
+        .map((t) => ({
+          symbol: t.symbol,
+          price: num(t.lastPrice),
+          change24h: num(t.priceChangePercent),
+          quoteVolume: num(t.quoteVolume),
+          high: num(t.highPrice),
+          low: num(t.lowPrice),
+          open: num(t.openPrice),
+        }));
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  // Spot public data-api as last resort (no futures OI, but unblocks price/volume).
+  try {
+    const tickers = await fetchJson(BINANCE_DATA + '/api/v3/ticker/24hr');
+    if (Array.isArray(tickers)) {
       return tickers
         .filter((t) => typeof t.symbol === 'string' && t.symbol.endsWith('USDT'))
         .map((t) => ({
@@ -219,8 +273,10 @@ async function fetchBinanceFuturesTickers(env) {
           open: num(t.openPrice),
         }));
     }
-    throw e;
+  } catch (e) {
+    lastErr = e;
   }
+  throw lastErr || new Error('Binance unavailable from Cloudflare (HTTP 403 is common)');
 }
 
 async function loadUsdtTickers(env, preferred) {
@@ -280,11 +336,12 @@ async function fetchBinanceKlines(symbol, interval, limit) {
   }));
 }
 
-async function fetchKlines(symbol, interval, limit, sourceHint) {
-  const order =
-    sourceHint === 'binance' ? ['binance', 'bybit', 'okx'] :
-    sourceHint === 'okx' ? ['okx', 'bybit', 'binance'] :
-    ['bybit', 'okx', 'binance'];
+async function fetchKlines(symbol, interval, limit, sourceHint, allowFallback = false) {
+  const order = allowFallback
+    ? (sourceHint === 'binance' ? ['binance', 'bybit', 'okx'] :
+       sourceHint === 'okx' ? ['okx', 'bybit', 'binance'] :
+       ['bybit', 'okx', 'binance'])
+    : [sourceHint || 'bybit'];
   const errors = [];
   for (const src of order) {
     try {
@@ -293,23 +350,24 @@ async function fetchKlines(symbol, interval, limit, sourceHint) {
       if (src === 'binance') return await fetchBinanceKlines(symbol, interval, limit);
     } catch (e) {
       errors.push(src + ': ' + e.message);
+      if (!allowFallback) break;
     }
   }
   throw new Error('Klines failed: ' + errors.join(' | '));
 }
 
 async function fetchOpenInterest(symbol, sourceHint) {
-  try {
+  if (sourceHint === 'bybit' || !sourceHint) {
     const data = await fetchJson(BYBIT_API + '/v5/market/open-interest?category=linear&symbol=' + encodeURIComponent(symbol) + '&intervalTime=5min&limit=1');
     const row = data && data.result && data.result.list && data.result.list[0];
     if (row) return num(row.openInterest);
-  } catch (_) {}
-  try {
-    const oi = await fetchJson(BINANCE_FAPI + '/fapi/v1/openInterest?symbol=' + encodeURIComponent(symbol));
-    return num(oi.openInterest);
-  } catch (_) {
     return 0;
   }
+  if (sourceHint === 'binance') {
+    const oi = await fetchJson(BINANCE_FAPI + '/fapi/v1/openInterest?symbol=' + encodeURIComponent(symbol));
+    return num(oi.openInterest);
+  }
+  return 0;
 }
 
 async function fetchFundingRate(symbol) {
@@ -349,19 +407,21 @@ async function runScan(settings, env) {
     .sort((a, b) => b.quoteVolume - a.quoteVolume);
 
   const discovered = usdt.length;
-  usdt = usdt.slice(0, settings.maxCoins);
+  // Free plan: 50 subrequests. Keep bulk under ~40 (1 ticker + 1 BTC + N klines + N OI).
+  const analyzeCap = Math.min(usdt.length, Math.min(settings.maxCoins, 10));
+  usdt = usdt.slice(0, analyzeCap);
 
   let btcCandles = [];
   try {
-    btcCandles = await fetchKlines('BTCUSDT', settings.primaryTf, 50, dataSource);
+    btcCandles = await fetchKlines('BTCUSDT', settings.primaryTf, 50, dataSource, false);
   } catch (e) {
     errors.push('BTC candles: ' + e.message);
   }
   const btcChange = changeOverPeriods(btcCandles, 1);
 
   const analyzed = [];
-  for (let i = 0; i < usdt.length; i += 5) {
-    const batch = usdt.slice(i, i + 5);
+  for (let i = 0; i < usdt.length; i += 3) {
+    const batch = usdt.slice(i, i + 3);
     const part = await Promise.all(batch.map(async (t) => {
       try {
         return await analyzeTicker(t, settings, env, btcCandles, btcChange, dataSource);
@@ -419,14 +479,15 @@ async function analyzeOne(symbol, settings, env) {
 }
 
 async function analyzeTicker(t, settings, env, btcCandles, btcChange, dataSource) {
-  const candles = await fetchKlines(t.symbol, settings.primaryTf, 50, dataSource);
+  const candles = await fetchKlines(t.symbol, settings.primaryTf, 50, dataSource, false);
   const rvol = calcRvol(candles, 20);
   const vol = calcVolatility(candles, 14);
   const direction = detectDirection(candles);
   const priceChange = changeOverPeriods(candles, 1);
   const btcRs = relativePerformance(priceChange, btcChange);
 
-  let oiCurrent = 0, oiChange = 0, oiHistoryAvailable = false, fundingRate = null;
+  let oiCurrent = 0, oiChange = 0, oiHistoryAvailable = false;
+  const fundingRate = t.fundingRate != null ? t.fundingRate : null;
   try {
     oiCurrent = await fetchOpenInterest(t.symbol, dataSource);
     if (oiCurrent > 0) {
@@ -438,7 +499,6 @@ async function analyzeTicker(t, settings, env, btcCandles, btcChange, dataSource
       }
     }
   } catch (_) {}
-  try { fundingRate = await fetchFundingRate(t.symbol); } catch (_) {}
 
   return {
     symbol: t.symbol,
@@ -562,23 +622,45 @@ function scoreMetrics(m, settings) {
 }
 
 async function loadPrevOi(env, symbol) {
-  if (!env.OI_HISTORY) return null;
+  if (env.OI_HISTORY) {
+    try {
+      const v = await env.OI_HISTORY.get('oi:' + symbol);
+      if (v) {
+        const parsed = JSON.parse(v);
+        if (parsed.ts && Date.now() - parsed.ts < 120000) return parsed.prev ?? null;
+        return parsed.value ?? null;
+      }
+    } catch (_) {}
+  }
   try {
-    const v = await env.OI_HISTORY.get('oi:' + symbol);
-    if (!v) return null;
-    const parsed = JSON.parse(v);
+    const cache = caches.default;
+    const req = new Request('https://oi.cache.local/' + encodeURIComponent(symbol));
+    const hit = await cache.match(req);
+    if (!hit) return null;
+    const parsed = await hit.json();
     if (parsed.ts && Date.now() - parsed.ts < 120000) return parsed.prev ?? null;
     return parsed.value ?? null;
-  } catch (_) { return null; }
+  } catch (_) {
+    return null;
+  }
 }
 
 async function saveOi(env, symbol, value) {
-  if (!env.OI_HISTORY) return;
+  let prev = null;
+  const existing = await loadPrevOi(env, symbol);
+  if (existing) prev = existing;
+  const payload = JSON.stringify({ value: value, prev: prev, ts: Date.now() });
+  if (env.OI_HISTORY) {
+    try {
+      await env.OI_HISTORY.put('oi:' + symbol, payload, { expirationTtl: 172800 });
+    } catch (_) {}
+  }
   try {
-    let prev = null;
-    const existing = await env.OI_HISTORY.get('oi:' + symbol);
-    if (existing) prev = JSON.parse(existing).value;
-    await env.OI_HISTORY.put('oi:' + symbol, JSON.stringify({ value: value, prev: prev, ts: Date.now() }), { expirationTtl: 172800 });
+    const cache = caches.default;
+    const req = new Request('https://oi.cache.local/' + encodeURIComponent(symbol));
+    await cache.put(req, new Response(payload, {
+      headers: { 'Cache-Control': 'max-age=172800' },
+    }));
   } catch (_) {}
 }
 
