@@ -27,7 +27,11 @@ BINANCE_DATA_API_BASE = "https://orbitzo.com/wp-json/css/v1/binance"
 [triggers]
 crons = ["*/30 * * * *"]
 
-  "observability":
-    "logs": 
+{
+  "observability": {
+    "logs": {
       "enabled": false,
       "invocation_logs": true
+    }
+  }
+}
